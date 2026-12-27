@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>チームアナライザー</title>
 <meta name="theme-color" content="#0b5d7a">
-<meta name="claude:search" content="ハンドボールの試合を攻撃と守備の両面からリアルタイム入力して分析するアプリ。シュート位置、ゴールコース、ミス、選手別の成績を集計する。">
+<meta name="claude:search" content="ハンドボールの試合を攻撃と守備の両面からリアルタイム入力して分析するアプリ。シュート位置、ゴールコース、ターンオーバー、選手別の成績を集計する。">
 <style>
 :root{--bg:#e9eff3;--card:#fff;--tx:#10202b;--mu:#5d6f7a;--ln:#cfdbe2;--ac:#0b5d7a;--g:#14915a;--s:#d98a00;--o:#7b8791;--t:#d8432f;--shadow:0 2px 10px rgba(16,32,43,.07);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b141a;--card:#16222b;--tx:#e8f0f4;--mu:#93a7b3;--ln:#2b4555;--ac:#2389ad;--shadow:0 2px 10px rgba(0,0,0,.28)}}
@@ -82,6 +82,11 @@ tr:last-child td{border-bottom:0}
  #tabs button{font-size:12.5px}
  .res button{font-size:14px}
 }
+
+.res button{line-height:1.25}
+.list .log{margin-top:6px;height:calc(100% - 6px)}
+@media(max-width:430px){.res button{font-size:14px;padding:12px 1px;letter-spacing:-.02em}}
+@media(max-width:359px){.res button{font-size:13px}}
 </style></head><body>
 <h1>🤾 チームアナライザー</h1>
 <div class="row" id="tabs"><button data-v="home">ホーム</button><button data-v="roster">選手登録</button><button data-v="input">入力</button><button data-v="stats">分析</button></div>
@@ -92,9 +97,9 @@ tr:last-child td{border-bottom:0}
 const $=s=>document.querySelector(s),KEY='team_analyzer_v1';
 const Z={LW:'左W',PL:'PV左',PC:'PV中',PR:'PV右',RW:'右W',LI:'左カットイン',CI:'中カットイン',RI:'右カットイン',LB:'左ロング',CB:'中ロング',RB:'右ロング',FL:'速攻左',FC:'速攻中',FR:'速攻右',P7:'7m',EM:'エンプティ'};
 const C=['左上','中上','右上','左中','中央','右中','左下','中下','右下'];
-const R={g:'ゴール',s:'セーブ',o:'枠外',t:'ミス'};
+const R={g:'ゴール',s:'セーブ',o:'枠外',t:'ターンオーバー'};
 const TO=['パスミス','キャッチミス','オーバーステップ','ダブルドリブル','チャージング','ライン','パッシブ','その他'];
-const H={1:'前半',2:'後半',e:'延長',t:'7mTC'},TY={s:'セット',f:'速攻',p:'7m'};
+const H={1:'前半',2:'後半',e:'延長',t:'7mTC'},TY={s:'セット',f:'速攻',p:'7m',b:'リバウンド'};
 let DB={matches:[],ev:[],names:{}},cur=null,V='home',side='a',h='1',tm=0,F={},sel='all',ss='a',pl='',gk='',kp='',arm=null,msg='',io=false;
 try{DB=JSON.parse(localStorage.getItem(KEY))||DB}catch(e){}
 let busy=false,ed=null,tf=null,rt=null,isGk=false;
@@ -104,27 +109,34 @@ function addP(t,p){if(!t.players.some(q=>q.no==p.no&&(p.no||q.name==p.name)))t.p
 function migrate(names,gks){DB.teams=DB.teams||[];if(!DB.teams.length)DB.teams.push({id:1,name:'自チーム',players:[]});const t=DB.teams[0];
  Object.entries(names||{}).forEach(([no,name])=>addP(t,{no,name,gk:false}));(gks||[]).forEach(k=>{if(!t.players.some(p=>p.gk&&gkName(p)==k))t.players.push({no:'',name:k,gk:true})})}
 migrate(DB.names,DB.gks);delete DB.names;delete DB.gks;
+const flip=c=>c==null?c:c-c%3+2-c%3;
+let eid=null,back=null,more=false;
+const cancel=()=>{if(eid){({side,h,tm,F}=back);eid=null}};
 const pk=x=>{const m=match(x.m);return(x.side=='a'?usOf(m):m?.them||'')+'|'+x.num};
 const label=k=>{const[t,no]=k.split('|'),p=teamOf(t)?.players.find(p=>p.no==no);return'#'+no+(p?.name?' '+p.name:'')};
 const byNo=(a,b)=>a.split('|')[1]-b.split('|')[1];
 const scope=x=>usOf(match(x.m))==tf&&(sel=='all'||x.m==sel);
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){msg='この端末に保存できませんでした。データを書き出してください'}};
+if(!DB.sv){DB.ev.forEach(x=>x.c=flip(x.c));DB.sv=1;save()}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fmtDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')?v.replace(/-/g,'/'):(v||'');
+const matchMeta=m=>[m.tour,fmtDate(m.date)].filter(Boolean).join(' / ');
 const n=(d,r)=>d.filter(x=>x.r==r).length,pc=(a,b)=>b?Math.round(a/b*100)+'%':'–';
 const shots=d=>d.filter(x=>x.r!='t');
 const btns=(o,key,val,cls='')=>Object.entries(o).map(([k,l])=>`<button class="${cls} ${String(val)==k?'on':''}" data-${key}="${k}">${l}</button>`).join('');
 const num=x=>x.num?esc(label(pk(x))):'';
 function on(a,fn){document.querySelectorAll(`[data-${a}]`).forEach(b=>b.onclick=()=>fn(b.dataset[a]))}
 function render(){
- document.querySelectorAll('[data-v]').forEach(b=>{b.className=b.dataset.v==V?'on':'';b.onclick=()=>{V=b.dataset.v;arm=null;msg='';if(V=='input'&&!DB.matches.some(m=>m.id==cur)){V='home';msg='先に試合を開始するか、選んでください'}if(V=='stats'){sel=cur??'all';if(match(cur))tf=usOf(match(cur))}render()}});
+ document.querySelectorAll('[data-v]').forEach(b=>{b.className=b.dataset.v==V?'on':'';b.onclick=()=>{V=b.dataset.v;arm=null;msg='';cancel();if(V=='input'&&!DB.matches.some(m=>m.id==cur)){V='home';msg='先に試合を開始するか、選んでください'}if(V=='stats'){sel=cur??'all';if(match(cur))tf=usOf(match(cur))}render()}});
  ({home,roster,input,stats})[V]()}
 function home(){
- $('#app').innerHTML=`<div class="card"><b>新しい試合</b><div class="row"><span class="mu" style="flex:0 0 60px">自チーム</span><select id="us">${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><span class="mu" style="flex:0 0 60px">相手</span><select id="th"><option value="">未登録(下に入力)</option>${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><input id="nm" placeholder="相手チーム名"><button id="go" class="on" style="flex:0 0 80px">開始</button></div></div>
- <h2>試合一覧</h2><div class="list">${DB.matches.slice().reverse().map(m=>{const d=DB.ev.filter(x=>x.m==m.id);return`<div class="card"><b>vs ${esc(m.name)}</b> <span class="mu">${esc(m.date)} / ${n(d.filter(x=>x.side=='a'),'g')} - ${n(d.filter(x=>x.side=='d'),'g')}</span><div class="row"><button data-in="${m.id}">入力する</button><button data-st="${m.id}">分析を見る</button><button data-rm="${m.id}">${arm==m.id?'本当に削除':'削除'}</button></div></div>`}).join('')||'<div class="mu">相手チーム名を入れて「開始」を押すと記録できます</div>'}</div>
+ $('#app').innerHTML=`<div class="card"><b>新しい試合</b><div class="row"><span class="mu" style="flex:0 0 60px">大会</span><input id="tour" list="tours" placeholder="大会名(任意)"><datalist id="tours">${[...new Set(DB.matches.map(m=>m.tour).filter(Boolean))].map(t=>`<option value="${esc(t)}">`).join('')}</datalist></div><div class="row"><span class="mu" style="flex:0 0 60px">日付</span><input id="dt" type="date" value="${today()}"></div><div class="row"><span class="mu" style="flex:0 0 60px">自チーム</span><select id="us">${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><span class="mu" style="flex:0 0 60px">相手</span><select id="th"><option value="">未登録(下に入力)</option>${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><input id="nm" placeholder="相手チーム名"><button id="go" class="on" style="flex:0 0 80px">開始</button></div></div>
+ <h2>試合一覧</h2><div class="list">${DB.matches.slice().reverse().map(m=>{const d=DB.ev.filter(x=>x.m==m.id);return`<div class="card"><b>vs ${esc(m.name)}</b> <span class="mu">${matchMeta(m)?esc(matchMeta(m))+' / ':''}${n(d.filter(x=>x.side=='a'),'g')} - ${n(d.filter(x=>x.side=='d'),'g')}</span><div class="row"><button data-in="${m.id}">入力する</button><button data-st="${m.id}">分析を見る</button><button data-rm="${m.id}">${arm==m.id?'本当に削除':'削除'}</button></div></div>`}).join('')||'<div class="mu">相手チーム名を入れて「開始」を押すと記録できます</div>'}</div>
  <div class="row" style="margin-top:20px"><button id="ex">データを書き出す</button><button id="im">読み込む</button></div>
  ${io?`<div class="card"><div class="mu">書き出し:下の文字をコピーして保存。読み込み:貼り付けるかファイルを選択(GKアナライザーのデータは守備の記録になります)</div><textarea id="tx" rows="4"></textarea><input type="file" id="fl" accept=".json"><div class="row"><button id="cp">コピー</button><button id="ig">読み込む</button></div></div>`:''}<div class="mu">${msg}</div>`;
- $('#go').onclick=()=>{const m={id:Date.now(),us:+$('#us').value,them:+$('#th').value||null,name:teamOf($('#th').value)?.name||$('#nm').value.trim()||'無題',date:new Date().toLocaleDateString('ja-JP')};DB.matches.push(m);save();cur=m.id;h='1';tm=0;F={};V='input';render()};
- on('in',id=>{cur=+id;F={};V='input';render()});on('st',id=>{cur=+id;sel=cur;tf=usOf(match(cur));V='stats';render()});
+ $('#go').onclick=()=>{const m={id:Date.now(),us:+$('#us').value,them:+$('#th').value||null,name:teamOf($('#th').value)?.name||$('#nm').value.trim()||'無題',tour:$('#tour').value.trim(),date:$('#dt').value||today()};DB.matches.push(m);save();cur=m.id;h='1';tm=0;F={};V='input';render()};
+ on('in',id=>{cancel();cur=+id;F={};V='input';render()});on('st',id=>{cur=+id;sel=cur;tf=usOf(match(cur));V='stats';render()});
  on('rm',id=>{if(arm==id){DB.matches=DB.matches.filter(m=>m.id!=id);DB.ev=DB.ev.filter(x=>x.m!=id);save();arm=null}else arm=id;home()});
  $('#ex').onclick=()=>{io=true;home();$('#tx').value=JSON.stringify(DB)};
  $('#im').onclick=()=>{io=true;msg='';home()};
@@ -150,7 +162,7 @@ function roster(){
   if(no&&t.players.some(p=>p!=ed&&p.no==no))return say('その背番号は登録済みです。「編集」で変更してください');
   const p={no,name,gk:isGk};
   if(ed){const old={...ed};DB.ev.forEach(x=>{const m=match(x.m);if(old.no&&x.num==old.no&&(x.side=='a'?usOf(m):m.them)==rt)x.num=no;
-    if(x.gk&&old.gk&&x.gk==gkName(old)&&usOf(m)==rt)x.gk=gkName(p)});if(gk==gkName(old))gk=gkName(p);Object.assign(ed,p);ed=null;isGk=false}
+    if(x.ogk&&old.gk&&x.ogk==gkName(old)&&m.them==rt)x.ogk=gkName(p);if(x.gk&&old.gk&&x.gk==gkName(old)&&usOf(m)==rt)x.gk=gkName(p)});if(gk==gkName(old))gk=gkName(p);Object.assign(ed,p);ed=null;isGk=false}
   else t.players.push(p);
   arm=null;save();roster()};
  on('dp',i=>{if(arm=='p'+i){t.players.splice(i,1);arm=null;save()}else arm='p'+i;roster()});
@@ -159,41 +171,53 @@ function roster(){
 function load(o){
  const gk=o.app=='gk-analyzer';if(!Array.isArray(o.matches))throw 0;
  const ev=gk?o.shots.map(x=>({t:x.t,m:x.m,side:'d',r:x.r,z:x.z,c:x.c,num:x.sh,gk:(o.keepers||[]).find(k=>k.id==x.g)?.name,h:x.p||'1',tm:x.tm||0,ty:x.ty=='p'?'p':x.ty=='f'?'f':'s'})):o.ev;
+ if(!o.sv)ev.forEach(x=>x.c=flip(x.c));
  const nm=o.matches.filter(m=>!DB.matches.some(x=>x.id==m.id)),ne=ev.filter(x=>!DB.ev.some(y=>y.t==x.t));
  DB.ev.forEach(x=>{const y=!x.gk&&ev.find(y=>y.t==x.t);if(y&&y.gk)x.gk=y.gk});(o.teams||[]).forEach(t=>{const m=teamOf(t.id);m?t.players.forEach(p=>addP(m,p)):DB.teams.push(t)});migrate(o.names,[...(o.gks||[]),...(gk?ev.map(x=>x.gk).filter(Boolean):[])]);DB.matches.push(...nm);DB.ev.push(...ne);save();msg=`試合${nm.length}件・記録${ne.length}件を読み込みました`}
 function input(){
  const m=DB.matches.find(x=>x.id==cur),d=DB.ev.filter(x=>x.m==cur),a=d.filter(x=>x.side=='a'),df=d.filter(x=>x.side=='d'),miss=F.r=='t',us=teamOf(usOf(m)),team=side=='a'?us:teamOf(m.them),gkList=[...new Set(us.players.filter(p=>p.gk).map(gkName))],ps=(team?.players||[]).filter(p=>p.no).sort((a,b)=>a.no-b.no);
- $('#app').innerHTML=`<div class="card" style="text-align:center"><span class="mu">vs ${esc(m.name)}</span><div style="font-size:30px;font-weight:800">${n(a,'g')} - ${n(df,'g')}</div></div>
+ if(eid&&!d.some(x=>x.t==eid))cancel();
+ const opp=[...new Set((teamOf(m.them)?.players||[]).filter(p=>p.gk).map(gkName))],g=eid?F.gk:gk,og=(eid?F.ogk:m.ogk)||'';
+ const chips=(list,val,key)=>`<div class="row" style="flex-wrap:wrap">${list.map(k=>`<button class="${val==k?'on':''}" data-${key}="${esc(k)}">🧤 ${esc(k)}</button>`).join('')}</div>`;
+ $('#app').innerHTML=`<div class="two"><div>${eid?'<div class="card" style="border:2px solid var(--s)"><b>記録を編集中</b></div>':''}<div class="card" style="text-align:center"><span class="mu">vs ${esc(m.name)}</span>${matchMeta(m)?`<div class="mu">${esc(matchMeta(m))}</div>`:''}<div style="font-size:30px;font-weight:800">${n(a,'g')} - ${n(df,'g')}</div></div>
  <div class="row">${btns({a:'自チームの攻撃',d:'相手の攻撃(守備)'},'sd',side)}</div>
  <div class="row">${btns(H,'h',h)}</div>${h=='t'?'':`<div class="row"><button data-tm="-5">-5</button><button data-tm="-1">-1</button><b style="text-align:center;font-size:20px">${tm}分</b><button data-tm="1">+1</button><button data-tm="5">+5</button></div>`}
- <div class="two"><div>${side=='d'?`<h2>キーパー</h2>${gkList.length?`<div class="row" style="flex-wrap:wrap">${gkList.map(k=>`<button class="${gk==k?'on':''}" data-gk="${esc(k)}">🧤 ${esc(k)}</button>`).join('')}</div>`:'<div class="mu">選手登録でキーパーを登録すると、区別して記録できます</div>'}`:''}
+ ${side=='d'?`<h2>キーパー</h2>${gkList.length?chips(gkList,g,'gk'):'<div class="mu">選手登録でキーパーを登録すると、区別して記録できます</div>'}`:`<h2>相手キーパー</h2>${opp.length?chips(opp,og,'ogk'):''}<input id="ogk" placeholder="番号や名前(任意)" value="${esc(og)}" style="margin-top:6px">`}
  <h2>結果</h2><div class="row res">${Object.entries(R).map(([k,l])=>`<button data-r="${k}" style="background:var(--${k});opacity:${F.r&&F.r!=k?.4:1}">${l}</button>`).join('')}</div>
  <h2>選手・背番号(任意)</h2>${ps.length?`<div class="row" style="flex-wrap:wrap;margin-bottom:6px">${ps.map(p=>`<button class="${F.num==p.no?'on':''}" data-pn="${esc(p.no)}" style="flex:0 0 auto;padding:8px 10px">#${esc(p.no)} ${esc(p.name)}</button>`).join('')}</div>`:''}<input id="num" inputmode="numeric" value="${esc(F.num)}">
  </div><div>
- ${miss?`<h2>ミスの種類</h2><div class="gr">${TO.map((l,i)=>`<button class="h ${F.k===i?'on':''}" data-k="${i}">${l}</button>`).join('')}</div>`
+ ${miss?`<h2>ターンオーバーの種類</h2><div class="gr">${TO.map((l,i)=>`<button class="h ${F.k===i?'on':''}" data-k="${i}">${l}</button>`).join('')}</div>`
  :`<h2>攻撃の形</h2><div class="row">${btns(TY,'ty',F.ty||'s')}</div>
  <h2>シュート位置(上がゴール)</h2><div class="gr">${Object.entries(Z).map(([k,l],i)=>`<button class="${i<5?'w':i>=14?'h':''} ${F.z==k?'on':''}" data-z="${k}">${l}</button>`).join('')}</div>
- ${F.r=='o'?'':`<h2>ゴールのコース(キーパー視点)</h2><div class="gr goal">${C.map((l,i)=>`<button class="${F.c===i?'on':''}" data-c="${i}">${l}</button>`).join('')}</div>`}`}
- <button id="reg" class="on" style="width:100%;margin-top:12px;padding:16px;font-size:17px">登録</button><div id="msg" style="color:var(--t)"></div>
+ ${F.r=='o'?'':`<h2>ゴールのコース(シューター視点)</h2><div class="gr goal">${C.map((l,i)=>`<button class="${F.c===i?'on':''}" data-c="${i}">${l}</button>`).join('')}</div>`}`}
+ <button id="reg" class="on" style="width:100%;margin-top:12px;padding:16px;font-size:17px">${eid?'変更を保存':'登録'}</button>${eid?`<div class="row"><button id="no">編集をやめる</button><button id="del" style="color:var(--t)">${arm=='del'?'本当に削除':'この記録を削除'}</button></div>`:''}<div id="msg" style="color:var(--t)"></div>
  </div></div>
- <h2>記録(2回タップで削除)</h2>${d.slice().reverse().slice(0,20).map(x=>`<button class="log" data-del="${x.t}" style="border-left:5px solid var(--${x.r})">${arm==x.t?'もう一度タップで削除:':''}${H[x.h]}${x.h=='t'?'':x.tm+'分'} ${x.side=='a'?'攻':'守'} ${R[x.r]} ${x.r=='t'?TO[x.k]||'':(Z[x.z]||'')+(x.c!=null?' → '+C[x.c]:'')} ${num(x)}${x.gk?' 🧤'+esc(x.gk):''}</button>`).join('')}`;
+ <h2>記録(タップで編集)</h2><div class="list">${d.slice().reverse().slice(0,more?d.length:20).map(x=>`<button class="log" data-ed="${x.t}" style="border-left:5px solid var(--${x.r})${eid==x.t?';border-color:var(--s)':''}">${H[x.h]}${x.h=='t'?'':x.tm+'分'} ${x.side=='a'?'攻':'守'} ${R[x.r]} ${x.r=='t'?TO[x.k]||'':(Z[x.z]||'')+(x.c!=null?' → '+C[x.c]:'')} ${num(x)}${x.gk?' 🧤'+esc(x.gk):''}${x.ogk?' 相手🧤'+esc(x.ogk):''}</button>`).join('')}</div>${d.length>20?`<button id="more" style="width:100%;margin-top:6px">${more?'最新20件だけ表示':'すべて表示('+d.length+'件)'}</button>`:''}`;
  $('#num').oninput=e=>F.num=e.target.value.trim();
  const up=()=>{const y=scrollY;input();scrollTo(0,y)};
- on('sd',v=>{side=v;F={};up()});on('h',v=>{h=v;tm=0;up()});on('tm',v=>{tm=Math.max(0,Math.min(h=='e'?10:30,tm+ +v));up()});
- on('gk',v=>{gk=gk==v?'':v;up()});on('pn',v=>{F.num=F.num==v?'':v;up()});on('r',v=>{F.r=v;up()});on('k',v=>{F.k=+v;up()});on('ty',v=>{F.ty=v;up()});
+ const setOg=v=>{if(eid)F.ogk=v;else{m.ogk=v;save()}};
+ if($('#ogk'))$('#ogk').oninput=e=>setOg(e.target.value.trim());
+ on('sd',v=>{side=v;F=eid?{...F,num:''}:{};up()});on('h',v=>{h=v;tm=0;up()});on('tm',v=>{tm=Math.max(0,Math.min(h=='e'?10:30,tm+ +v));up()});
+ on('gk',v=>{const nv=g==v?'':v;eid?F.gk=nv:gk=nv;up()});on('ogk',v=>{setOg(og==v?'':v);up()});on('pn',v=>{F.num=F.num==v?'':v;up()});on('r',v=>{F.r=v;up()});on('k',v=>{F.k=+v;up()});on('ty',v=>{F.ty=v;up()});
  on('z',v=>{F.z=v;if(v=='P7')F.ty='p';else if(v[0]=='F')F.ty='f';up()});on('c',v=>{F.c=+v;up()});
- on('del',v=>{if(arm==v){DB.ev=DB.ev.filter(x=>x.t!=v);save();arm=null}else arm=v;up()});
- $('#reg').onclick=()=>{const e=!F.r?'結果を選んでください':miss?'':!F.z?'シュート位置を選んでください':F.r!='o'&&F.c==null?'ゴールのコースを選んでください':'';
+ on('ed',v=>{const x=d.find(x=>x.t==v);if(!eid)back={side,h,tm,F};eid=x.t;side=x.side;h=x.h;tm=x.tm;F={r:x.r,num:x.num,z:x.z,c:x.c,ty:x.ty,k:x.k,gk:x.gk||'',ogk:x.ogk||''};arm=null;input();scrollTo(0,0)});
+ if($('#more'))$('#more').onclick=()=>{more=!more;up()};
+ if(eid){$('#no').onclick=()=>{cancel();arm=null;up()};$('#del').onclick=()=>{if(arm!='del'){arm='del';return up()}DB.ev=DB.ev.filter(x=>x.t!=eid);save();cancel();arm=null;up()}}
+ $('#reg').onclick=()=>{const miss=F.r=='t',e=!F.r?'結果を選んでください':miss?'':!F.z?'シュート位置を選んでください':F.r!='o'&&F.c==null?'ゴールのコースを選んでください':'';
   if(e){$('#msg').textContent=e;return}
-  DB.ev.push({t:Date.now(),m:cur,side,r:F.r,num:F.num||'',h,tm:h=='t'?0:tm,...(side=='d'&&!miss&&gkList.includes(gk)?{gk}:{}),...(miss?{k:F.k}:{z:F.z,c:F.r=='o'?null:F.c,ty:F.ty||'s'})});F={};arm=null;save();input();scrollTo(0,0)}}
+  const keeper=eid?F.gk:gkList.includes(gk)?gk:'',ok=eid?F.ogk:m.ogk;
+  const rec={t:eid||Date.now(),m:cur,side,r:F.r,num:F.num||'',h,tm:h=='t'?0:tm,...(side=='d'&&!miss&&keeper?{gk:keeper}:{}),...(side=='a'&&!miss&&ok?{ogk:ok}:{}),...(miss?{k:F.k}:{z:F.z,c:F.r=='o'?null:F.c,ty:F.ty||'s'})};
+  if(eid){DB.ev[DB.ev.findIndex(x=>x.t==eid)]=rec;cancel()}else{DB.ev.push(rec);F={}}
+  arm=null;save();input();scrollTo(0,0)}}
 function table(head,rows){return rows.length?`<div class="card"><table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table></div>`:'<div class="mu">記録がまだありません</div>'}
 function stats(){
  const owns=[...new Set(DB.matches.map(usOf))];if(!owns.includes(tf))tf=owns[0]??DB.teams[0].id;
  const ms=DB.matches.filter(m=>usOf(m)==tf);if(!ms.some(m=>m.id==sel))sel='all';
  const all=DB.ev.filter(scope),td=all.filter(x=>x.side==ss),atk=ss=='a';
  const nos=[...new Set(td.filter(x=>x.num).map(pk))].sort(byNo);if(!nos.includes(pl))pl='';
- const gks=atk?[]:[...new Set(td.map(x=>x.gk).filter(Boolean))];if(!gks.includes(kp))kp='';
- const d=td.filter(x=>(!pl||x.num&&pk(x)==pl)&&(!kp||x.gk==kp)),sh=shots(d),who=pl?esc(label(pl)):'';
+ const kk=x=>atk?(x.ogk?match(x.m).name+' '+x.ogk:''):x.gk||'';
+ const gks=[...new Set(td.map(kk).filter(Boolean))];if(!gks.includes(kp))kp='';
+ const d=td.filter(x=>(!pl||x.num&&pk(x)==pl)&&(!kp||kk(x)==kp)),sh=shots(d),who=pl?esc(label(pl)):'';
  const flow=s=>{const v=all.filter(x=>x.side==s);return`<div class="card flow"><b>${s=='a'?'自チームの攻撃':'相手の攻撃'}</b> <span class="mu">${v.length}回 / 攻撃成功率 ${pc(n(v,'g'),v.length)}</span><div class="bar">${Object.keys(R).map(k=>n(v,k)?`<i style="width:${n(v,k)/v.length*100}%;background:var(--${k})">${R[k]}${n(v,k)}</i>`:'').join('')}</div></div>`};
  const heat=(v,l)=>{const g=n(v,'g'),q=atk?g/v.length:1-g/v.length;return`<div class="cell" style="${v.length?`background:hsl(${q*120},60%,34%);color:#fff`:''}">${l}<b>${pc(g,v.length)}</b>${g}/${v.length}</div>`};
  const group=(o,f)=>Object.entries(o).map(([k,l])=>{const v=d.filter(x=>String(f(x))==k);return v.length?[l,v.length,pc(n(v,'g'),v.length),n(v,'t')]:null}).filter(Boolean);
@@ -203,19 +227,19 @@ function stats(){
   return`<div style="display:grid;grid-template-columns:76px 1fr 64px;gap:6px;align-items:center;margin:4px 0;font-size:12px"><span>${l}</span><div class="bar">${Object.keys(R).map(j=>n(v,j)?`<i style="width:${n(v,j)/v.length*100}%;background:var(--${j})">${n(v,j)/v.length>=.08?n(v,j):''}</i>`:'').join('')}</div><span>${pc(n(v,'g'),v.length)}(${v.length})</span></div>`}).join('');
   return`<div class="card"><div class="mu">${Object.entries(R).map(([k,l])=>`<span style="color:var(--${k})">■</span>${l}`).join(' ')} / 右は${atk?'成功率':'被成功率'}(本数)</div>${rows}</div>`};
  const tb={};[1,2].forEach(p=>[0,1,2].forEach(b=>tb[p+'-'+b]=H[p]+' '+['0–9','10–19','20–30'][b]+'分'));tb.e='延長';tb.t='7mTC';
- $('#app').innerHTML=`${owns.length>1?`<div class="row">${owns.map(id=>`<button class="${tf==id?'on':''}" data-tf="${id}">${esc(teamOf(id).name)}</button>`).join('')}</div>`:''}<div class="row" style="flex-wrap:wrap">${[{id:'all',name:'全試合'},...ms.slice().reverse()].map(m=>`<button class="${sel==m.id?'on':''}" data-m="${m.id}" style="flex:0 0 auto;padding:8px 12px">${esc(m.name)}</button>`).join('')}</div>
+ $('#app').innerHTML=`${owns.length>1?`<div class="row">${owns.map(id=>`<button class="${tf==id?'on':''}" data-tf="${id}">${esc(teamOf(id).name)}</button>`).join('')}</div>`:''}<div class="row" style="flex-wrap:wrap">${[{id:'all',name:'全試合'},...ms.slice().reverse()].map(m=>`<button class="${sel==m.id?'on':''}" data-m="${m.id}" style="flex:0 0 auto;padding:8px 12px">${esc(m.name)}${m.date?' '+esc(fmtDate(m.date).slice(5)):''}</button>`).join('')}</div>
  <button id="pdf" style="width:100%;margin-top:8px">📄 PDF保存(攻撃+守備)</button><button id="pdfp" style="width:100%;margin-top:6px" ${nos.length?'':'disabled'}>📄 選手別PDF(${pl?who:(atk?'自チーム':'相手')+'全員'})</button><button id="pdfk" style="width:100%;margin-top:6px" ${DB.ev.some(x=>x.gk&&scope(x))?'':'disabled'}>📄 キーパー別PDF</button><div id="pm" class="mu" role="status"></div>
  ${flow('a')}${flow('d')}<div class="row" style="margin-top:16px">${btns({a:'攻撃を詳しく',d:'守備を詳しく'},'ss',ss)}</div>
- ${gks.length?`<h2>キーパーで絞り込み</h2><div class="row" style="flex-wrap:wrap">${['',...gks].map(k=>`<button class="${kp==k?'on':''}" data-kp="${esc(k)}" style="flex:0 0 auto;padding:8px 12px">${k?'🧤 '+esc(k):'全員'}</button>`).join('')}</div><h2>キーパー比較</h2>${table(['キーパー','セーブ','失点','枠外','セーブ率'],[...gks,''].map(k=>{const v=shots(td).filter(x=>(x.gk||'')==k);return v.length?[k?esc(k):'未設定',n(v,'s'),n(v,'g'),n(v,'o'),pc(n(v,'s'),n(v,'s')+n(v,'g'))]:null}).filter(Boolean))}`:''}
+ ${gks.length?`<h2>${atk?'相手キーパー':'キーパー'}で絞り込み</h2><div class="row" style="flex-wrap:wrap">${['',...gks].map(k=>`<button class="${kp==k?'on':''}" data-kp="${esc(k)}" style="flex:0 0 auto;padding:8px 12px">${k?'🧤 '+esc(k):'全員'}</button>`).join('')}</div><h2>${atk?'相手キーパー比較':'キーパー比較'}</h2>${table(atk?['相手キーパー','得点','セーブされた','枠外','決定率']:['キーパー','セーブ','失点','枠外','セーブ率'],[...gks,''].map(k=>{const v=shots(td).filter(x=>kk(x)==k),g=n(v,'g'),sv=n(v,'s');return v.length?[k?esc(k):'未設定',atk?g:sv,atk?sv:g,n(v,'o'),atk?pc(g,v.length):pc(sv,sv+g)]:null}).filter(Boolean))}`:''}
  <h2>選手を選んで分析</h2>${nos.length?`<div class="row" style="flex-wrap:wrap">${['',...nos].map(k=>`<button class="${pl==k?'on':''}" data-pl="${esc(k)}" style="flex:0 0 auto;padding:8px 12px">${k?esc(label(k)):'全員'}</button>`).join('')}</div>`:'<div class="mu">背番号を入れて記録すると、選手ごとに分析できます</div>'}
- ${pl?`<div class="card"><b>${who}</b><div>得点 ${n(d,'g')} / シュート ${sh.length}本 / 決定率 ${pc(n(d,'g'),sh.length)}</div><div class="mu">セーブされた ${n(d,'s')} / 枠外 ${n(d,'o')} / ミス ${n(d,'t')}。下の各項目はこの選手だけの数字です</div></div>`:''}
+ ${pl?`<div class="card"><b>${who}</b><div>得点 ${n(d,'g')} / シュート ${sh.length}本 / 決定率 ${pc(n(d,'g'),sh.length)}</div><div class="mu">セーブされた ${n(d,'s')} / 枠外 ${n(d,'o')} / ターンオーバー ${n(d,'t')}。下の各項目はこの選手だけの数字です</div></div>`:''}
  <div class="mu">色は緑ほど自チームに良い数字です。%は${atk?'決定率':'被決定率'}</div>
  <h2>シュート位置別</h2><div class="gr">${Object.entries(Z).map(([k,l],i)=>heat(sh.filter(x=>x.z==k),l).replace('class="cell"',i<5?'class="cell w"':i>=14?'class="cell h"':'class="cell"')).join('')}</div>
- <h2>ゴールコース別(枠内シュート)</h2><div class="gr goal">${C.map((l,i)=>heat(sh.filter(x=>x.c===i),l)).join('')}</div>
+ <h2>ゴールコース別(枠内・シューター視点)</h2><div class="gr goal">${C.map((l,i)=>heat(sh.filter(x=>x.c===i),l)).join('')}</div>
  <h2>攻撃の形別</h2>${table(['形','本数','決定率'],group(TY,x=>x.r=='t'?'':x.ty).map(r=>r.slice(0,3)))}
  <h2>時間帯別</h2>${bars()}
- <h2>ミスの内訳</h2>${table(['種類','回数'],TO.map((l,i)=>[l,d.filter(x=>x.r=='t'&&x.k===i).length]).filter(r=>r[1]))}
- <h2>${atk?'自チーム':'相手'}の選手比較</h2>${table(['選手','得点','本数','決定率','ミス'],players)}`;
+ <h2>ターンオーバーの内訳</h2>${table(['種類','回数'],TO.map((l,i)=>[l,d.filter(x=>x.r=='t'&&x.k===i).length]).filter(r=>r[1]))}
+ <h2>${atk?'自チーム':'相手'}の選手比較</h2>${table(['選手','得点','本数','決定率','TO'],players)}`;
  $('#pdf').onclick=()=>pdf(false);$('#pdfp').onclick=()=>pdf(true);$('#pdfk').onclick=()=>pdf('gk');layout();on('m',v=>{sel=v=='all'?v:+v;stats()});on('tf',v=>{tf=+v;sel='all';pl='';kp='';stats()});on('kp',v=>{kp=v;const y=scrollY;stats();scrollTo(0,y)});on('pl',v=>{pl=v;const y=scrollY;stats();scrollTo(0,y)});on('ss',v=>{ss=v;pl='';kp='';const y=scrollY;stats();scrollTo(0,y)})}
 function layout(){if(busy)return;const a=$('#app'),kids=[...a.children],i=kids.findIndex(e=>e.tagName=='H2'&&e.textContent.startsWith('シュート位置'));if(i<0)return;
  const g=document.createElement('div');g.className='cols';let sec;kids.slice(i).forEach(e=>{if(e.tagName=='H2'){sec=document.createElement('div');g.appendChild(sec)}sec.appendChild(e)});a.appendChild(g)}
@@ -235,7 +259,7 @@ async function pdf(solo){
    const k=Math.min(1,(B-12-list.length*3)/(sum-list.length*3));
    list.forEach((c,i)=>{doc.addImage(c.toDataURL('image/jpeg',.92),'JPEG',12,y,W*k,hs[i]*k);y+=hs[i]*k+3})};
   const title=async t=>{const e=document.createElement('div');e.style.cssText='width:596px;padding:6px;font-size:20px;font-weight:800';
-   const m=DB.matches.find(m=>m.id==sel);e.textContent=t+' / '+(m?'vs '+m.name+'('+m.date+')':teamOf(tf).name+' 全'+DB.matches.filter(m=>usOf(m)==tf).length+'試合');
+   const m=DB.matches.find(m=>m.id==sel);e.textContent=t+' / '+(m?'vs '+m.name+'('+(matchMeta(m)||m.date)+')':teamOf(tf).name+' 全'+DB.matches.filter(m=>usOf(m)==tf).length+'試合');
    document.body.appendChild(e);try{return await shot(e)}finally{busy=false;document.body.style.maxWidth='';e.remove()}};
   const nos=keepPl?[keepPl]:[...new Set(DB.ev.filter(x=>scope(x)&&x.side==keep&&x.num).map(pk))].sort(byNo);
   const jobs=solo=='gk'?[...new Set(DB.ev.filter(x=>x.gk&&scope(x)).map(x=>x.gk))].map(k=>['d','',k]):solo?nos.map(k=>[keep,k]):[['a',''],['d','']];
