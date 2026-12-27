@@ -64,6 +64,24 @@ tr:last-child td{border-bottom:0}
  table{font-size:12.5px}
  td,th{padding:7px 4px}
 }
+
+.list{display:grid;gap:0 10px;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr))}
+.cols>div,.two>div{min-width:0}
+.cols>div>h2:first-child,.two>div>h2:first-child{margin-top:18px}
+@media(min-width:700px){
+ body{max-width:1100px;padding-left:20px;padding-right:20px}
+ .two,.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 22px;align-items:start}
+ #tabs{max-width:680px;margin-left:auto;margin-right:auto}
+ h1{text-align:center}
+}
+@media(max-width:379px){
+ body{font-size:14px;padding-left:8px;padding-right:8px}
+ .gr{gap:3px}
+ .gr>*{font-size:12px;min-height:48px}
+ .gr>.w{font-size:11px}
+ #tabs button{font-size:12.5px}
+ .res button{font-size:14px}
+}
 </style></head><body>
 <h1>🤾 チームアナライザー</h1>
 <div class="row" id="tabs"><button data-v="home">ホーム</button><button data-v="roster">選手登録</button><button data-v="input">入力</button><button data-v="stats">分析</button></div>
@@ -79,7 +97,7 @@ const TO=['パスミス','キャッチミス','オーバーステップ','ダブ
 const H={1:'前半',2:'後半',e:'延長',t:'7mTC'},TY={s:'セット',f:'速攻',p:'7m'};
 let DB={matches:[],ev:[],names:{}},cur=null,V='home',side='a',h='1',tm=0,F={},sel='all',ss='a',pl='',gk='',kp='',arm=null,msg='',io=false;
 try{DB=JSON.parse(localStorage.getItem(KEY))||DB}catch(e){}
-let tf=null,rt=null,isGk=false;
+let busy=false,ed=null,tf=null,rt=null,isGk=false;
 const teamOf=id=>DB.teams.find(t=>t.id==id),match=id=>DB.matches.find(m=>m.id==id),usOf=m=>teamOf(m?.us)?m.us:DB.teams[0].id;
 const gkName=p=>p.name||'#'+p.no;
 function addP(t,p){if(!t.players.some(q=>q.no==p.no&&(p.no||q.name==p.name)))t.players.push(p)}
@@ -102,7 +120,7 @@ function render(){
  ({home,roster,input,stats})[V]()}
 function home(){
  $('#app').innerHTML=`<div class="card"><b>新しい試合</b><div class="row"><span class="mu" style="flex:0 0 60px">自チーム</span><select id="us">${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><span class="mu" style="flex:0 0 60px">相手</span><select id="th"><option value="">未登録(下に入力)</option>${DB.teams.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="row"><input id="nm" placeholder="相手チーム名"><button id="go" class="on" style="flex:0 0 80px">開始</button></div></div>
- <h2>試合一覧</h2>${DB.matches.slice().reverse().map(m=>{const d=DB.ev.filter(x=>x.m==m.id);return`<div class="card"><b>vs ${esc(m.name)}</b> <span class="mu">${esc(m.date)} / ${n(d.filter(x=>x.side=='a'),'g')} - ${n(d.filter(x=>x.side=='d'),'g')}</span><div class="row"><button data-in="${m.id}">入力する</button><button data-st="${m.id}">分析を見る</button><button data-rm="${m.id}">${arm==m.id?'本当に削除':'削除'}</button></div></div>`}).join('')||'<div class="mu">相手チーム名を入れて「開始」を押すと記録できます</div>'}
+ <h2>試合一覧</h2><div class="list">${DB.matches.slice().reverse().map(m=>{const d=DB.ev.filter(x=>x.m==m.id);return`<div class="card"><b>vs ${esc(m.name)}</b> <span class="mu">${esc(m.date)} / ${n(d.filter(x=>x.side=='a'),'g')} - ${n(d.filter(x=>x.side=='d'),'g')}</span><div class="row"><button data-in="${m.id}">入力する</button><button data-st="${m.id}">分析を見る</button><button data-rm="${m.id}">${arm==m.id?'本当に削除':'削除'}</button></div></div>`}).join('')||'<div class="mu">相手チーム名を入れて「開始」を押すと記録できます</div>'}</div>
  <div class="row" style="margin-top:20px"><button id="ex">データを書き出す</button><button id="im">読み込む</button></div>
  ${io?`<div class="card"><div class="mu">書き出し:下の文字をコピーして保存。読み込み:貼り付けるかファイルを選択(GKアナライザーのデータは守備の記録になります)</div><textarea id="tx" rows="4"></textarea><input type="file" id="fl" accept=".json"><div class="row"><button id="cp">コピー</button><button id="ig">読み込む</button></div></div>`:''}<div class="mu">${msg}</div>`;
  $('#go').onclick=()=>{const m={id:Date.now(),us:+$('#us').value,them:+$('#th').value||null,name:teamOf($('#th').value)?.name||$('#nm').value.trim()||'無題',date:new Date().toLocaleDateString('ja-JP')};DB.matches.push(m);save();cur=m.id;h='1';tm=0;F={};V='input';render()};
@@ -118,14 +136,23 @@ function roster(){
  $('#app').innerHTML=`<h2>チーム登録</h2><div class="row"><input id="tn" placeholder="チーム名"><button id="ta" style="flex:0 0 80px">追加</button></div>
  <div class="row" style="flex-wrap:wrap">${DB.teams.map(x=>`<button class="${x.id==rt?'on':''}" data-tid="${x.id}" style="flex:0 0 auto;padding:8px 14px">${esc(x.name)}</button>`).join('')}</div>
  <h2>${esc(t.name)}の選手登録</h2><div class="row"><input id="pn" inputmode="numeric" placeholder="背番号" style="flex:0 0 80px"><input id="pm" placeholder="名前"></div>
- <div class="row"><button class="${isGk?'':'on'}" data-pos="">コートプレーヤー</button><button class="${isGk?'on':''}" data-pos="1">キーパー</button></div><button id="pa" style="width:100%;margin-top:6px">選手を追加</button><div id="rm" style="color:var(--t)"></div>
- ${t.players.map((p,i)=>[p,i]).sort((a,b)=>a[0].no-b[0].no).map(([p,i])=>`<div class="card row" style="align-items:center"><span>${p.no?'#'+esc(p.no):''} ${esc(p.name)} <span class="mu">${p.gk?'🧤 キーパー':''}</span></span><button data-dp="${i}" style="flex:0 0 auto;padding:6px 10px">${arm=='p'+i?'本当に削除':'削除'}</button></div>`).join('')||'<div class="mu">背番号と名前を入れて追加してください</div>'}
+ <div class="row"><button class="${isGk?'':'on'}" data-pos="">コートプレーヤー</button><button class="${isGk?'on':''}" data-pos="1">キーパー</button></div><button id="pa" class="on" style="width:100%;margin-top:6px">${ed?'変更を保存':'選手を追加'}</button>${ed?'<button id="pc" style="width:100%;margin-top:6px">編集をやめる</button>':''}<div id="rm" style="color:var(--t)"></div>
+ <div class="list">${t.players.map((p,i)=>[p,i]).sort((a,b)=>a[0].no-b[0].no).map(([p,i])=>`<div class="card row" style="align-items:center"><span>${p.no?'#'+esc(p.no):''} ${esc(p.name)} <span class="mu">${p.gk?'🧤 キーパー':''}</span></span><button data-ep="${i}" style="flex:0 0 auto;padding:6px 10px">編集</button><button data-dp="${i}" style="flex:0 0 auto;padding:6px 10px">${arm=='p'+i?'本当に削除':'削除'}</button></div>`).join('')||'<div class="mu">背番号と名前を入れて追加してください</div>'}</div>
  <div class="row" style="margin-top:20px"><input id="rn" value="${esc(t.name)}"><button id="rb" style="flex:0 0 110px">名前を変更</button></div>
  ${!used&&DB.teams.length>1?`<button id="td" style="width:100%;margin-top:6px">${arm=='team'?'本当にこのチームを削除':'このチームを削除'}</button>`:'<div class="mu">試合で使っているチームと、最後の1チームは削除できません</div>'}`;
- $('#ta').onclick=()=>{const v=$('#tn').value.trim();if(!v)return;const id=Date.now();DB.teams.push({id,name:v,players:[]});rt=id;arm=null;save();roster()};
- on('tid',v=>{rt=+v;arm=null;roster()});on('pos',v=>{const a=$('#pn').value,b=$('#pm').value;isGk=!!v;roster();$('#pn').value=a;$('#pm').value=b});
- $('#pa').onclick=()=>{const no=$('#pn').value.trim(),name=$('#pm').value.trim();if(!no){$('#rm').textContent='背番号を入れてください';return}
-  const i=t.players.findIndex(p=>p.no==no),p={no,name,gk:isGk};i<0?t.players.push(p):t.players[i]=p;arm=null;save();roster()};
+ $('#ta').onclick=()=>{const v=$('#tn').value.trim();if(!v)return;const id=Date.now();ed=null;DB.teams.push({id,name:v,players:[]});rt=id;arm=null;save();roster()};
+ on('tid',v=>{rt=+v;ed=null;isGk=false;arm=null;roster()});on('pos',v=>{const keep=ed,a=$('#pn').value,b=$('#pm').value;isGk=!!v;roster();$('#pn').value=a;$('#pm').value=b});
+ if(ed&&!t.players.includes(ed))ed=null;
+ if(ed){$('#pn').value=ed.no;$('#pm').value=ed.name}
+ on('ep',i=>{ed=t.players[i];isGk=ed.gk;arm=null;roster();scrollTo(0,0)});if($('#pc'))$('#pc').onclick=()=>{ed=null;isGk=false;roster()};
+ $('#pa').onclick=()=>{const no=$('#pn').value.trim(),name=$('#pm').value.trim(),say=m=>$('#rm').textContent=m;
+  if(!no&&!(ed&&!ed.no&&name))return say('背番号を入れてください');
+  if(no&&t.players.some(p=>p!=ed&&p.no==no))return say('その背番号は登録済みです。「編集」で変更してください');
+  const p={no,name,gk:isGk};
+  if(ed){const old={...ed};DB.ev.forEach(x=>{const m=match(x.m);if(old.no&&x.num==old.no&&(x.side=='a'?usOf(m):m.them)==rt)x.num=no;
+    if(x.gk&&old.gk&&x.gk==gkName(old)&&usOf(m)==rt)x.gk=gkName(p)});if(gk==gkName(old))gk=gkName(p);Object.assign(ed,p);ed=null;isGk=false}
+  else t.players.push(p);
+  arm=null;save();roster()};
  on('dp',i=>{if(arm=='p'+i){t.players.splice(i,1);arm=null;save()}else arm='p'+i;roster()});
  $('#rb').onclick=()=>{const v=$('#rn').value.trim();if(v){t.name=v;save();roster()}};
  if($('#td'))$('#td').onclick=()=>{if(arm=='team'){DB.teams=DB.teams.filter(x=>x!=t);arm=null;save()}else arm='team';roster()}}
@@ -139,14 +166,16 @@ function input(){
  $('#app').innerHTML=`<div class="card" style="text-align:center"><span class="mu">vs ${esc(m.name)}</span><div style="font-size:30px;font-weight:800">${n(a,'g')} - ${n(df,'g')}</div></div>
  <div class="row">${btns({a:'自チームの攻撃',d:'相手の攻撃(守備)'},'sd',side)}</div>
  <div class="row">${btns(H,'h',h)}</div>${h=='t'?'':`<div class="row"><button data-tm="-5">-5</button><button data-tm="-1">-1</button><b style="text-align:center;font-size:20px">${tm}分</b><button data-tm="1">+1</button><button data-tm="5">+5</button></div>`}
- ${side=='d'?`<h2>キーパー</h2>${gkList.length?`<div class="row" style="flex-wrap:wrap">${gkList.map(k=>`<button class="${gk==k?'on':''}" data-gk="${esc(k)}">🧤 ${esc(k)}</button>`).join('')}</div>`:'<div class="mu">選手登録でキーパーを登録すると、区別して記録できます</div>'}`:''}
+ <div class="two"><div>${side=='d'?`<h2>キーパー</h2>${gkList.length?`<div class="row" style="flex-wrap:wrap">${gkList.map(k=>`<button class="${gk==k?'on':''}" data-gk="${esc(k)}">🧤 ${esc(k)}</button>`).join('')}</div>`:'<div class="mu">選手登録でキーパーを登録すると、区別して記録できます</div>'}`:''}
  <h2>結果</h2><div class="row res">${Object.entries(R).map(([k,l])=>`<button data-r="${k}" style="background:var(--${k});opacity:${F.r&&F.r!=k?.4:1}">${l}</button>`).join('')}</div>
  <h2>選手・背番号(任意)</h2>${ps.length?`<div class="row" style="flex-wrap:wrap;margin-bottom:6px">${ps.map(p=>`<button class="${F.num==p.no?'on':''}" data-pn="${esc(p.no)}" style="flex:0 0 auto;padding:8px 10px">#${esc(p.no)} ${esc(p.name)}</button>`).join('')}</div>`:''}<input id="num" inputmode="numeric" value="${esc(F.num)}">
+ </div><div>
  ${miss?`<h2>ミスの種類</h2><div class="gr">${TO.map((l,i)=>`<button class="h ${F.k===i?'on':''}" data-k="${i}">${l}</button>`).join('')}</div>`
  :`<h2>攻撃の形</h2><div class="row">${btns(TY,'ty',F.ty||'s')}</div>
  <h2>シュート位置(上がゴール)</h2><div class="gr">${Object.entries(Z).map(([k,l],i)=>`<button class="${i<5?'w':i>=14?'h':''} ${F.z==k?'on':''}" data-z="${k}">${l}</button>`).join('')}</div>
  ${F.r=='o'?'':`<h2>ゴールのコース(キーパー視点)</h2><div class="gr goal">${C.map((l,i)=>`<button class="${F.c===i?'on':''}" data-c="${i}">${l}</button>`).join('')}</div>`}`}
  <button id="reg" class="on" style="width:100%;margin-top:12px;padding:16px;font-size:17px">登録</button><div id="msg" style="color:var(--t)"></div>
+ </div></div>
  <h2>記録(2回タップで削除)</h2>${d.slice().reverse().slice(0,20).map(x=>`<button class="log" data-del="${x.t}" style="border-left:5px solid var(--${x.r})">${arm==x.t?'もう一度タップで削除:':''}${H[x.h]}${x.h=='t'?'':x.tm+'分'} ${x.side=='a'?'攻':'守'} ${R[x.r]} ${x.r=='t'?TO[x.k]||'':(Z[x.z]||'')+(x.c!=null?' → '+C[x.c]:'')} ${num(x)}${x.gk?' 🧤'+esc(x.gk):''}</button>`).join('')}`;
  $('#num').oninput=e=>F.num=e.target.value.trim();
  const up=()=>{const y=scrollY;input();scrollTo(0,y)};
@@ -187,7 +216,9 @@ function stats(){
  <h2>時間帯別</h2>${bars()}
  <h2>ミスの内訳</h2>${table(['種類','回数'],TO.map((l,i)=>[l,d.filter(x=>x.r=='t'&&x.k===i).length]).filter(r=>r[1]))}
  <h2>${atk?'自チーム':'相手'}の選手比較</h2>${table(['選手','得点','本数','決定率','ミス'],players)}`;
- $('#pdf').onclick=()=>pdf(false);$('#pdfp').onclick=()=>pdf(true);$('#pdfk').onclick=()=>pdf('gk');on('m',v=>{sel=v=='all'?v:+v;stats()});on('tf',v=>{tf=+v;sel='all';pl='';kp='';stats()});on('kp',v=>{kp=v;const y=scrollY;stats();scrollTo(0,y)});on('pl',v=>{pl=v;const y=scrollY;stats();scrollTo(0,y)});on('ss',v=>{ss=v;pl='';kp='';const y=scrollY;stats();scrollTo(0,y)})}
+ $('#pdf').onclick=()=>pdf(false);$('#pdfp').onclick=()=>pdf(true);$('#pdfk').onclick=()=>pdf('gk');layout();on('m',v=>{sel=v=='all'?v:+v;stats()});on('tf',v=>{tf=+v;sel='all';pl='';kp='';stats()});on('kp',v=>{kp=v;const y=scrollY;stats();scrollTo(0,y)});on('pl',v=>{pl=v;const y=scrollY;stats();scrollTo(0,y)});on('ss',v=>{ss=v;pl='';kp='';const y=scrollY;stats();scrollTo(0,y)})}
+function layout(){if(busy)return;const a=$('#app'),kids=[...a.children],i=kids.findIndex(e=>e.tagName=='H2'&&e.textContent.startsWith('シュート位置'));if(i<0)return;
+ const g=document.createElement('div');g.className='cols';let sec;kids.slice(i).forEach(e=>{if(e.tagName=='H2'){sec=document.createElement('div');g.appendChild(sec)}sec.appendChild(e)});a.appendChild(g)}
 async function pdf(solo){
  const say=t=>{const e=$('#pm');if(e)e.textContent=t};
  if(!window.html2canvas||!window.jspdf)return say('PDFの部品を読み込めませんでした。通信できる状態で開き直してください');
@@ -196,7 +227,7 @@ async function pdf(solo){
  if(!dl){$('#pdf').disabled=$('#pdfp').disabled=$('#pdfk').disabled=false;return say('この画面ではPDFを保存できません')}
  const root=document.documentElement,theme=root.getAttribute('data-theme'),keep=ss,keepPl=pl,keepKp=kp,y0=scrollY;let out='PDFを保存しました';
  try{
-  root.setAttribute('data-theme','light');
+  root.setAttribute('data-theme','light');busy=true;document.body.style.maxWidth='620px';
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}),W=186,B=285;let y=12;
   const shot=e=>html2canvas(e,{scale:2,backgroundColor:'#eef2f4',logging:false});
   const put=list=>{const hs=list.map(c=>c.height*W/c.width),sum=hs.reduce((a,b)=>a+b+3,0);
@@ -205,7 +236,7 @@ async function pdf(solo){
    list.forEach((c,i)=>{doc.addImage(c.toDataURL('image/jpeg',.92),'JPEG',12,y,W*k,hs[i]*k);y+=hs[i]*k+3})};
   const title=async t=>{const e=document.createElement('div');e.style.cssText='width:596px;padding:6px;font-size:20px;font-weight:800';
    const m=DB.matches.find(m=>m.id==sel);e.textContent=t+' / '+(m?'vs '+m.name+'('+m.date+')':teamOf(tf).name+' 全'+DB.matches.filter(m=>usOf(m)==tf).length+'試合');
-   document.body.appendChild(e);try{return await shot(e)}finally{e.remove()}};
+   document.body.appendChild(e);try{return await shot(e)}finally{busy=false;document.body.style.maxWidth='';e.remove()}};
   const nos=keepPl?[keepPl]:[...new Set(DB.ev.filter(x=>scope(x)&&x.side==keep&&x.num).map(pk))].sort(byNo);
   const jobs=solo=='gk'?[...new Set(DB.ev.filter(x=>x.gk&&scope(x)).map(x=>x.gk))].map(k=>['d','',k]):solo?nos.map(k=>[keep,k]):[['a',''],['d','']];
   for(const [i,[side,who,keeper='']] of jobs.entries()){
